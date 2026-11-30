@@ -26,6 +26,7 @@ async function run() {
     const jobCollection = db.collection("jobs");
     const companyCollection = db.collection("companies");
     const usersCollection = db.collection("user");
+    const applicationsCollection = db.collection("applications");
 
     //get all users data
     app.get("/api/users", async (req, res) => {
@@ -96,6 +97,19 @@ async function run() {
         createdAt: new Date(),
       };
       const result = await companyCollection.insertOne(newCompany);
+      res.send(result);
+    });
+
+    //application related apis
+
+    //create a new application api
+    app.post("/api/applications", async (req, res) => {
+      const application = req.body;
+      const newApplication = {
+        ...application,
+        createdAt: new Date(),
+      };
+      const result = await applicationsCollection.insertOne(newApplication);
       res.send(result);
     });
 
