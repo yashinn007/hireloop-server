@@ -2,7 +2,7 @@ require("dotenv").config();
 const express = require("express");
 const app = express();
 const cors = require("cors");
-const { MongoClient, ServerApiVersion } = require("mongodb");
+const { MongoClient, ServerApiVersion, ObjectId } = require("mongodb");
 const port = process.env.PORT;
 const URI = process.env.MONGODB_URI;
 
@@ -45,6 +45,16 @@ async function run() {
       }
       const cursor = jobCollection.find(query);
       const result = await cursor.toArray();
+      res.send(result);
+    });
+
+    //get single job
+    app.get("/api/jobs/:id", async (req, res) => {
+      const id = req.params.id;
+      const query = {
+        _id: new ObjectId(id),
+      };
+      const result = await jobCollection.findOne(query);
       res.send(result);
     });
 
