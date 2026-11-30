@@ -24,6 +24,15 @@ async function run() {
 
     const db = client.db("hireloop");
     const jobCollection = db.collection("jobs");
+    const companyCollection = db.collection("companies");
+    const usersCollection = db.collection("user");
+
+    //get all users data
+    app.get("/api/users", async (req, res) => {
+      const cursor = usersCollection.find().skip(2);
+      const result = await cursor.toArray();
+      res.send(result);
+    });
 
     //get job posts
     app.get("/api/jobs", async (req, res) => {
@@ -42,7 +51,41 @@ async function run() {
     //create new job post
     app.post("/api/jobs", async (req, res) => {
       const job = req.body;
-      const result = await jobCollection.insertOne(job);
+      const newJob = {
+        ...job,
+        createdAt: new Date(),
+      };
+      const result = await jobCollection.insertOne(newJob);
+      res.send(result);
+    });
+
+    //company related API's
+
+    //get all companies data
+    app.get("/api/companies", async (req, res) => {
+      const cursor = companyCollection.find().skip(3);
+      const result = await cursor.toArray();
+      res.send(result);
+    });
+
+    //get company profile
+    app.get("/api/my/companies", async (req, res) => {
+      const query = {};
+      if (req.query.recruiterId) {
+        query.recruiterId = req.query.recruiterId;
+      }
+      const result = await companyCollection.findOne(query);
+      res.send(result || {});
+    });
+
+    //create company profile
+    app.post("/api/companies", async (req, res) => {
+      const company = req.body;
+      const newCompany = {
+        ...company,
+        createdAt: new Date(),
+      };
+      const result = await companyCollection.insertOne(newCompany);
       res.send(result);
     });
 
