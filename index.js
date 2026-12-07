@@ -29,26 +29,250 @@ async function run() {
     const applicationsCollection = db.collection("applications");
     const planCollection = db.collection("plans");
     const subscriptionCollection = db.collection("subscription");
+    const sessionCollection = db.collection("session");
+
+    //verify with session token
+    const verifyToken = async (req, res, next) => {
+      //console.log("headers:", req.headers);
+      const authHeader = req.headers?.authorization;
+
+      if (!authHeader) {
+        return res.status(401).send({ message: "unauthorized access" });
+      }
+
+      const token = authHeader.split(" ")[1];
+      if (!token) {
+        return res.status(401).send({ message: "unauthorized access" });
+      }
+
+      //get user id from session collection
+      const query = { token: token };
+      const session = await sessionCollection.findOne(query);
+
+      if (!session) {
+        return res.status(401).send({ message: "unauthorized access" });
+      }
+
+      const userId = session.userId;
+
+      //get user data and saved in the req object
+      const userQuery = {
+        _id: userId,
+      };
+      const user = await usersCollection.findOne(userQuery);
+
+      if (!user) {
+        return res.status(401).send({ message: "unauthorized access" });
+      }
+
+      req.user = user;
+
+      next();
+    };
+
+    //if the user is not a seeker then he will get a error
+    const verifySeeker = async (req, res, next) => {
+      if (req.user?.role !== "seeker") {
+        return res.status(403).send({ message: "forbidden access" });
+      }
+      next();
+    };
+
+    //if the user is not a rectuiter then he will get a error
+    const verifyRecruiter = async (req, res, next) => {
+      if (req.user?.role !== "rectuiter") {
+        return res.status(403).send({ message: "forbidden access" });
+      }
+      next();
+    };
+
+    //if the user is not an Admin then he will get a error
+    const verifyAdmin = async (req, res, next) => {
+      if (req.user?.role !== "admin") {
+        return res.status(403).send({ message: "forbidden access" });
+      }
+      next();
+    };
 
     //get all users data
-    app.get("/api/users", async (req, res) => {
-      const cursor = usersCollection.find().skip(2);
-      const result = await cursor.toArray();
-      res.send(result);
-    });
+    // app.get("/api/users", async (req, res) => {
+    //   const cursor = usersCollection.find().skip(2);
+    //   const result = await cursor.toArray();
+    //   res.send(result);
+    // });
 
-    //get job posts
+    // get all jobs
+    // app.get("/api/jobs", async (req, res) => {
+    //   const query = {};
+    //   if (req.query.companyId) {
+    //     query.companyId = req.query.companyId;
+    //   }
+    //   if (req.query.status) {
+    //     query.status = req.query.status;
+    //   }
+    //   const cursor = jobCollection.find(query);
+    //   const result = await cursor.toArray();
+    //   res.send(result);
+    // });
+
+    //get jobs & search,filter, pagination
     app.get("/api/jobs", async (req, res) => {
-      const query = {};
-      if (req.query.companyId) {
-        query.companyId = req.query.companyId;
+      try {
+        const {
+          companyId,
+          status,
+          search,
+          category,
+          jobType,
+          location,
+          workplace,
+          salary,
+          sort = "newest",
+          page = 1,
+          limit = 10,
+        } = req.query;
+
+        // Build MongoDB Query
+        const query = {};
+
+        // Existing filters
+        if (companyId) {
+          query.companyId = companyId;
+        }
+
+        if (status) {
+          query.status = status;
+        }
+
+        // Search
+        if (search?.trim()) {
+          const searchRegex = new RegExp(
+            search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+            "i",
+          );
+
+          query.$or = [
+            { title: searchRegex },
+            { companyName: searchRegex },
+            { category: searchRegex },
+            { city: searchRegex },
+            { location: searchRegex },
+            { responsibilities: searchRegex },
+            { requirements: searchRegex },
+          ];
+        }
+
+        // Category filter
+        if (category) {
+          query.category = category;
+        }
+
+        // Job Type filter
+        if (jobType) {
+          query.jobType = jobType;
+        }
+
+        // Location filter
+        if (location) {
+          query.city = location;
+        }
+
+        // Workplace filter
+        if (workplace === "remote") {
+          query.isRemote = true;
+        } else if (workplace === "onsite") {
+          query.isRemote = false;
+        }
+
+        // Minimum Salary filter
+        if (salary && Number.isFinite(Number(salary))) {
+          query.salaryMax = {
+            $gte: Number(salary),
+          };
+        }
+
+        // Sorting
+        const sortOptions = {
+          newest: { createdAt: -1 },
+          oldest: { createdAt: 1 },
+          "salary-high": { salaryMax: -1 },
+          "salary-low": { salaryMax: 1 },
+        };
+
+        const sortQuery = sortOptions[sort] || sortOptions.newest;
+
+        // Pagination
+        const currentPage = Math.max(1, Number(page) || 1);
+
+        const pageLimit = Math.min(50, Math.max(1, Number(limit) || 10));
+
+        const skip = (currentPage - 1) * pageLimit;
+
+        // Get total matching jobs
+        const totalJobs = await jobCollection.countDocuments(query);
+
+        // Get paginated jobs
+        const jobs = await jobCollection
+          .find(query)
+          .sort(sortQuery)
+          .skip(skip)
+          .limit(pageLimit)
+          .toArray();
+
+        // Get filter options
+        const filterOptions = await jobCollection
+          .aggregate([
+            {
+              $match: query,
+            },
+            {
+              $group: {
+                _id: null,
+                categories: { $addToSet: "$category" },
+                jobTypes: { $addToSet: "$jobType" },
+                locations: { $addToSet: "$city" },
+              },
+            },
+            {
+              $project: {
+                _id: 0,
+                categories: 1,
+                jobTypes: 1,
+                locations: 1,
+              },
+            },
+          ])
+          .toArray();
+
+        res.send({
+          success: true,
+          jobs,
+          filterOptions: {
+            categories: (filterOptions[0]?.categories || [])
+              .filter(Boolean)
+              .sort(),
+            jobTypes: (filterOptions[0]?.jobTypes || []).filter(Boolean).sort(),
+            locations: (filterOptions[0]?.locations || [])
+              .filter(Boolean)
+              .sort(),
+          },
+          pagination: {
+            currentPage,
+            limit: pageLimit,
+            totalJobs,
+            totalPages: Math.ceil(totalJobs / pageLimit),
+            hasNextPage: currentPage * pageLimit < totalJobs,
+            hasPrevPage: currentPage > 1,
+          },
+        });
+      } catch (error) {
+        console.error("Get jobs error:", error);
+
+        res.status(500).send({
+          success: false,
+          message: "Failed to fetch jobs",
+        });
       }
-      if (req.query.status) {
-        query.status = req.query.status;
-      }
-      const cursor = jobCollection.find(query);
-      const result = await cursor.toArray();
-      res.send(result);
     });
 
     //get single job
@@ -75,8 +299,8 @@ async function run() {
     //company related API's
 
     //get all companies data
-    app.get("/api/companies", async (req, res) => {
-      const cursor = companyCollection.find().skip(3);
+    app.get("/api/companies", verifyToken, async (req, res) => {
+      const cursor = companyCollection.find();
       const result = await cursor.toArray();
       res.send(result);
     });
@@ -102,21 +326,52 @@ async function run() {
       res.send(result);
     });
 
+    //update companies status
+    app.patch(
+      "/api/companies/:id",
+      verifyToken,
+      verifyAdmin,
+      async (req, res) => {
+        const id = req.params.id;
+        const updatedCompany = req.body;
+        const filter = { _id: new ObjectId(id) };
+        const updatedDoc = {
+          $set: {
+            status: updatedCompany.status,
+          },
+        };
+        const result = await companyCollection.updateOne(filter, updatedDoc);
+        res.send(result);
+      },
+    );
+
     //application related apis
 
     //get all applications by user id & job id
-    app.get("/api/applications", async (req, res) => {
-      const query = {};
-      if (req.query.applicantId) {
-        query.applicantId = req.query.applicantId;
-      }
-      if (req.query.jobId) {
-        query.jobId = req.query.jobId;
-      }
-      const cursor = applicationsCollection.find(query);
-      const result = await cursor.toArray();
-      res.send(result);
-    });
+    app.get(
+      "/api/applications",
+      verifyToken,
+      verifySeeker,
+      async (req, res) => {
+        const query = {};
+        if (req.query.applicantId) {
+          query.applicantId = req.query.applicantId;
+        }
+
+        //check whether asking for user info or someone else
+        console.log(req.query.applicantId, req.user);
+        if (req.user._id.toString() !== req.query.applicantId) {
+          return res.status(403).send({ message: "forbidden access" });
+        }
+
+        if (req.query.jobId) {
+          query.jobId = req.query.jobId;
+        }
+        const cursor = applicationsCollection.find(query);
+        const result = await cursor.toArray();
+        res.send(result);
+      },
+    );
 
     //create a new application api
     app.post("/api/applications", async (req, res) => {
